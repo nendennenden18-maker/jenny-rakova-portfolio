@@ -661,25 +661,26 @@ button { color: inherit; font: inherit; }
     /* The reference composition is measured at a content width of 318px. */
     --cover-u: calc(var(--canvas-width) / 318);
     --cover-height: calc(695 * var(--cover-u));
-    --cover-reduction: clamp(0px, calc(var(--cover-height) + 16px - var(--screen-height)), calc(98 * var(--cover-u)));
-    --hero-intro-y: calc(148 * var(--cover-u) - .42 * var(--cover-reduction));
-    --hero-portrait-y: calc(228 * var(--cover-u) - .60 * var(--cover-reduction));
+    --cover-reduction: clamp(0px, calc(var(--cover-height) + 16px - var(--screen-height)), calc(75 * var(--cover-u)));
+    --hero-intro-y: calc(148 * var(--cover-u) - .56 * var(--cover-reduction));
+    --hero-portrait-y: calc(207 * var(--cover-u) - .65 * var(--cover-reduction));
     width: 100%;
     height: calc(var(--cover-height) - var(--cover-reduction));
   }
 
-  .hero-title { top: calc(33 * var(--cover-u) - .16 * var(--cover-reduction)); }
+  .hero-title { top: calc(33 * var(--cover-u) - .18 * var(--cover-reduction)); }
   .hero-name { top: calc(var(--hero-intro-y) + 20 * var(--cover-u)); }
   .hero-signature { top: calc(var(--hero-intro-y) + 3.5 * var(--cover-u)); }
-  .hero-portrait { width: 77%; }
-  .hero-cursor { top: calc(var(--hero-portrait-y) + 81 * var(--cover-u)); }
-  .hero-graphic { top: calc(514 * var(--cover-u) - .78 * var(--cover-reduction)); }
-  .hero-designer { top: calc(542.5 * var(--cover-u) - .78 * var(--cover-reduction)); }
+  .hero-portrait { left: 1.7%; width: 91%; }
+  .hero-cursor { top: calc(var(--hero-portrait-y) + 99 * var(--cover-u)); left: 72%; width: 31%; }
+  .hero-graphic { top: calc(514 * var(--cover-u) - .65 * var(--cover-reduction)); }
+  .hero-designer { top: calc(542.5 * var(--cover-u) - .65 * var(--cover-reduction)); }
   .hero-tools {
-    top: calc(587 * var(--cover-u) - .96 * var(--cover-reduction));
+    top: calc(587 * var(--cover-u) - .90 * var(--cover-reduction));
     bottom: auto;
-    left: 7.2%;
+    left: 50%;
     width: 90.8%;
+    transform: translateX(-50%);
   }
 
   .web-design {

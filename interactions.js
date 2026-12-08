@@ -363,74 +363,113 @@ const stageCards = [...stage.querySelectorAll(".collateral-card")];
 const collateralStatus = collateralGallery.querySelector("[data-collateral-status]");
 const arc = { width: 0, cardWidth: 0, spacing: 0, curve: 0, fade: 0 };
 let galleryPosition = 1;
-let galleryTarget = null;
-let settleFrame = 0;
+let galleryMotion = null;
 let revealFrame = 0;
+
+function galleryPose(index, position) {
+  const half = stageCards.length / 2;
+  const relative = modulo(index - position + half, stageCards.length) - half;
+  const distance = Math.abs(relative);
+  const x = arc.width * (arc.spacing * relative + arc.curve * Math.sin(relative * .98));
+  const scale = 1 - Math.min(.60, .163 * distance);
+  const yaw = clamp(-18 * relative, -54, 54);
+  const inFrame = Math.abs(x) < arc.width * .54 + arc.cardWidth * scale * .56;
+  const opacity = inFrame ? clamp((arc.fade - distance) / 1.04, 0, 1) : 0;
+  return {
+    relative,
+    transform: `translate3d(calc(${x.toFixed(2)}px - 50%), -50%, 0) rotateY(${yaw.toFixed(2)}deg) scale(${scale.toFixed(4)})`,
+    opacity,
+    layer: 40 - Math.round(distance * 10),
+    focusable: opacity > .4 && Math.abs(x) <= arc.width * .49,
+  };
+}
 
 function arrangeGallery() {
   if (!arc.width) return;
-  const half = stageCards.length / 2;
   stageCards.forEach((card, index) => {
-    const relative = modulo(index - galleryPosition + half, stageCards.length) - half;
-    const distance = Math.abs(relative);
-    const x = arc.width * (arc.spacing * relative + arc.curve * Math.sin(relative * .98));
-    const scale = 1 - Math.min(.60, .163 * distance);
-    const opacity = clamp((arc.fade - distance) / 1.04, 0, 1);
-    const inFrame = Math.abs(x) < arc.width * .54 + arc.cardWidth * scale * .56;
-    card.style.setProperty("--arc-x", x.toFixed(2) + "px");
-    card.style.setProperty("--arc-yaw", clamp(-18 * relative, -54, 54) + "deg");
-    card.style.setProperty("--arc-scale", scale.toFixed(4));
-    card.style.setProperty("--arc-opacity", opacity.toFixed(3));
-    card.style.setProperty("--arc-layer", String(40 - Math.round(distance * 10)));
-    card.style.visibility = inFrame && opacity >= .02 ? "visible" : "hidden";
-    card.tabIndex = opacity > .4 && Math.abs(x) <= arc.width * .49 ? 0 : -1;
+    const pose = galleryPose(index, galleryPosition);
+    card.style.transform = pose.transform;
+    card.style.opacity = String(pose.opacity);
+    card.style.zIndex = String(pose.layer);
+    card.style.visibility = pose.opacity > 0 ? "visible" : "hidden";
+    card.tabIndex = pose.focusable ? 0 : -1;
   });
   stage.dataset.arranged = "";
 }
 
 function measureGallery() {
   const style = getComputedStyle(stage);
-  arc.width = stage.clientWidth;
-  arc.cardWidth = stageCards[0].offsetWidth;
-  arc.spacing = Number(style.getPropertyValue("--arc-spacing"));
-  arc.curve = Number(style.getPropertyValue("--arc-curve"));
-  arc.fade = Number(style.getPropertyValue("--arc-fade"));
+  const geometry = {
+    width: stage.clientWidth,
+    cardWidth: stageCards[0].offsetWidth,
+    spacing: Number(style.getPropertyValue("--arc-spacing")),
+    curve: Number(style.getPropertyValue("--arc-curve")),
+    fade: Number(style.getPropertyValue("--arc-fade")),
+  };
+  if (Object.keys(geometry).every((key) => geometry[key] === arc[key])) return;
+  Object.assign(arc, geometry);
+  if (galleryMotion) centerGallery(galleryMotion.target);
+  else arrangeGallery();
+}
+
+function settleGallery(target, focusCard) {
+  const index = modulo(target, stageCards.length);
+  galleryPosition = index;
   arrangeGallery();
+  collateralStatus.textContent = `${index + 1} из ${stageCards.length} · ${stageCards[index].getAttribute("aria-label")}`;
+  if (focusCard) stageCards[index].focus({ preventScroll: true });
 }
 
 function centerGallery(target, focusCard = false) {
-  cancelAnimationFrame(settleFrame);
-  settleFrame = 0;
-  galleryTarget = null;
-  const index = modulo(target, stageCards.length);
-  const complete = () => {
-    galleryPosition = index;
-    galleryTarget = null;
-    settleFrame = 0;
-    arrangeGallery();
-    collateralStatus.textContent = `${index + 1} из ${stageCards.length} · ${stageCards[index].getAttribute("aria-label")}`;
-    if (focusCard) stageCards[index].focus({ preventScroll: true });
-  };
+  const previous = galleryMotion;
+  if (previous) {
+    const progress = previous.animations[0].effect.getComputedTiming().progress ?? 0;
+    galleryPosition = previous.origin + (previous.target - previous.origin) * progress;
+    galleryMotion = null;
+    previous.animations.forEach((animation) => animation.cancel());
+  }
 
   const origin = galleryPosition;
-  if (focusCard || reduceMotion.matches || Math.abs(target - origin) < .01) {
-    complete();
+  const direction = Math.sign(target - origin);
+  target -= direction * stageCards.length * Math.floor(Math.abs(target - origin) / stageCards.length);
+  const distance = Math.abs(target - origin);
+  if (!arc.width || focusCard || reduceMotion.matches || !stageCards[0].animate || distance < .01) {
+    settleGallery(target, focusCard);
     return;
   }
 
-  galleryTarget = target;
-  const startTime = performance.now();
-  function settle(now) {
-    const fraction = clamp((now - startTime) / 240, 0, 1);
-    if (fraction === 1) {
-      complete();
-      return;
-    }
-    galleryPosition = origin + (target - origin) * (1 - (1 - fraction) ** 3);
-    arrangeGallery();
-    settleFrame = requestAnimationFrame(settle);
-  }
-  settleFrame = requestAnimationFrame(settle);
+  const continued = previous && direction === Math.sign(previous.target - previous.origin);
+  const timing = {
+    duration: clamp(490 * Math.sqrt(distance), 230, 760),
+    easing: continued ? "cubic-bezier(.22,.61,.36,1)" : "cubic-bezier(.4,0,.2,1)",
+    fill: "both",
+  };
+  const steps = Math.max(8, Math.ceil(distance * 12));
+  const samples = Array.from({ length: steps + 1 }, (_, i) => origin + (target - origin) * i / steps);
+  const animations = [];
+  stageCards.forEach((card, index) => {
+    const poses = samples.map((position) => galleryPose(index, position));
+    const visible = poses.some((pose) => pose.opacity > 0);
+    card.style.visibility = visible ? "visible" : "hidden";
+    if (!visible) return;
+    card.style.zIndex = String(Math.max(...poses.map((pose) => pose.layer)));
+    const frames = poses.map((pose, i) => {
+      const next = poses[i + 1];
+      // Cards wrap to the opposite edge while fully transparent.
+      const wraps = next && Math.abs(next.relative - pose.relative) > stageCards.length / 2;
+      return { transform: pose.transform, opacity: pose.opacity, easing: wraps ? "steps(1, end)" : "linear" };
+    });
+    animations.push(card.animate(frames, timing));
+  });
+
+  const motion = { origin, target, animations };
+  galleryMotion = motion;
+  Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+    if (galleryMotion !== motion) return;
+    galleryMotion = null;
+    settleGallery(target, false);
+    animations.forEach((animation) => animation.cancel());
+  });
 }
 
 function revealTitle() {
@@ -453,12 +492,25 @@ window.addEventListener("resize", () => {
   measureGallery();
   requestReveal();
 });
-if (reduceMotion.addEventListener) reduceMotion.addEventListener("change", requestReveal);
-else reduceMotion.addListener(requestReveal);
+function updateMotionPreference() {
+  if (reduceMotion.matches && galleryMotion) centerGallery(galleryMotion.target);
+  requestReveal();
+}
+if (reduceMotion.addEventListener) reduceMotion.addEventListener("change", updateMotionPreference);
+else reduceMotion.addListener(updateMotionPreference);
+
+if (window.IntersectionObserver) {
+  const preloadGallery = new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    stage.querySelectorAll("img").forEach((image) => { image.loading = "eager"; });
+    observer.disconnect();
+  }, { rootMargin: "480px" });
+  preloadGallery.observe(collateralGallery);
+}
 
 collateralGallery.querySelectorAll("[data-collateral-step]").forEach((button) => {
   button.addEventListener("click", () => {
-    const current = galleryTarget ?? Math.round(galleryPosition);
+    const current = galleryMotion?.target ?? Math.round(galleryPosition);
     centerGallery(current + Number(button.dataset.collateralStep));
   });
 });
@@ -467,7 +519,7 @@ collateralGallery.addEventListener("keydown", (event) => {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
   const focused = stageCards.indexOf(document.activeElement);
-  const current = focused < 0 ? galleryTarget ?? Math.round(galleryPosition) : focused;
+  const current = focused < 0 ? galleryMotion?.target ?? Math.round(galleryPosition) : focused;
   centerGallery(current + (event.key === "ArrowRight" ? 1 : -1), focused >= 0);
 });
 
