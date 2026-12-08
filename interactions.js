@@ -241,60 +241,106 @@ packages.addEventListener("pointerleave", () => {
   packageCards.forEach(resetArtwork);
 });
 
+function bindSlides({ name, label, gallery, viewport, slides, media }) {
+  const status = gallery.querySelector(`[data-${name}-status]`);
+  const stepAttribute = `data-${name}-step`;
+  let current = 0;
+  let animations = [];
+
+  const enabled = () => !media || media.matches;
+  function stopAnimation() {
+    animations.forEach((animation) => animation.cancel());
+    animations = [];
+  }
+
+  function syncVisibility() {
+    const singleSlide = enabled();
+    gallery.classList.toggle("is-carousel", singleSlide);
+    slides.forEach((slide, index) => {
+      slide.hidden = singleSlide && index !== current;
+      if (singleSlide) slide.setAttribute("aria-hidden", String(slide.hidden));
+      else slide.removeAttribute("aria-hidden");
+    });
+    status.textContent = singleSlide ? `${label} ${current + 1} из ${slides.length}` : "";
+  }
+
+  function select(step) {
+    if (!enabled()) return;
+    const outgoing = slides[current];
+    const restoreFocus = outgoing === document.activeElement;
+    current = modulo(current + step, slides.length);
+    const incoming = slides[current];
+    stopAnimation();
+    syncVisibility();
+    if (restoreFocus) incoming.focus({ preventScroll: true });
+    if (reduceMotion.matches || !incoming.animate) return;
+
+    outgoing.hidden = false;
+    const distance = viewport.clientWidth;
+    const options = { duration: 330, easing: "cubic-bezier(.24,.69,.27,1)", fill: "both" };
+    const running = [
+      outgoing.animate([{ transform: "translateX(0)" }, { transform: `translateX(${-step * distance}px)` }], options),
+      incoming.animate([{ transform: `translateX(${step * distance}px)` }, { transform: "translateX(0)" }], options),
+    ];
+    animations = running;
+    Promise.allSettled(running.map((animation) => animation.finished)).then(() => {
+      if (animations !== running) return;
+      outgoing.hidden = true;
+      stopAnimation();
+    });
+  }
+
+  gallery.querySelectorAll(`[${stepAttribute}]`).forEach((button) => {
+    button.addEventListener("click", () => select(Number(button.getAttribute(stepAttribute))));
+  });
+  gallery.addEventListener("keydown", (event) => {
+    if (!enabled() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    event.preventDefault();
+    select(event.key === "ArrowLeft" ? -1 : 1);
+  });
+  if (media) {
+    const resize = () => {
+      stopAnimation();
+      syncVisibility();
+    };
+    if (media.addEventListener) media.addEventListener("change", resize);
+    else media.addListener(resize);
+  }
+  syncVisibility();
+  return select;
+}
+
+const commerceGallery = document.querySelector(".commerce-gallery");
+bindSlides({
+  name: "commerce",
+  label: "Карточка",
+  gallery: commerceGallery,
+  viewport: commerceGallery.querySelector(".commerce-cards"),
+  slides: [...commerceGallery.querySelectorAll(".commerce-card")],
+  media: window.matchMedia("(max-width: 599px), (max-width: 1023px) and (max-height: 540px) and (orientation: landscape)"),
+});
+
 const catalog = document.querySelector(".catalog-gallery");
 const catalogViewport = catalog.querySelector(".catalog-viewport");
-const catalogStatus = catalog.querySelector("[data-catalog-status]");
-const slides = [...catalog.querySelectorAll("[data-catalog-slide]")];
-let activeCatalog = 0;
-let catalogAnimations = [];
-let catalogTransition = 0;
+const catalogSlides = [...catalog.querySelectorAll("[data-catalog-slide]")];
+const showCatalog = bindSlides({
+  name: "catalog",
+  label: "Каталог",
+  gallery: catalog,
+  viewport: catalogViewport,
+  slides: catalogSlides,
+});
 let catalogTouch = null;
 
 if (window.IntersectionObserver) {
   const prefetchCatalogs = new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;
-    slides.forEach((slide) => { slide.loading = "eager"; });
+    catalogSlides.forEach((slide) => { slide.loading = "eager"; });
     observer.disconnect();
   }, { rootMargin: "240px" });
   prefetchCatalogs.observe(catalog);
 }
 
-function showCatalog(step) {
-  const outgoing = slides[activeCatalog];
-  activeCatalog = modulo(activeCatalog + step, slides.length);
-  const incoming = slides[activeCatalog];
-  const change = ++catalogTransition;
-  catalogAnimations.forEach((animation) => animation.cancel());
-  catalogAnimations = [];
-  slides.forEach((slide) => {
-    slide.hidden = slide !== incoming;
-    slide.setAttribute("aria-hidden", String(slide !== incoming));
-  });
-  catalogStatus.textContent = `Каталог ${activeCatalog + 1} из ${slides.length}`;
-  if (reduceMotion.matches || !incoming.animate) return;
-
-  outgoing.hidden = false;
-  const options = { duration: 370, easing: "cubic-bezier(.24,.69,.27,1)", fill: "both" };
-  catalogAnimations = [
-    outgoing.animate([{ transform: "translateX(0)" }, { transform: `translateX(${-step * 100}%)` }], options),
-    incoming.animate([{ transform: `translateX(${step * 100}%)` }, { transform: "translateX(0)" }], options),
-  ];
-  Promise.allSettled(catalogAnimations.map((animation) => animation.finished)).then(() => {
-    if (change !== catalogTransition) return;
-    outgoing.hidden = true;
-    catalogAnimations.forEach((animation) => animation.cancel());
-    catalogAnimations = [];
-  });
-}
-
-catalog.querySelectorAll("[data-catalog-step]").forEach((button) => {
-  button.addEventListener("click", () => showCatalog(Number(button.dataset.catalogStep)));
-});
-catalog.addEventListener("keydown", (event) => {
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault();
-  showCatalog(event.key === "ArrowLeft" ? -1 : 1);
-});
 catalogViewport.addEventListener("pointerdown", (event) => {
   if (!event.isPrimary || event.pointerType === "mouse") return;
   catalogTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -318,15 +364,10 @@ const collateralStatus = collateralGallery.querySelector("[data-collateral-statu
 const arc = { width: 0, cardWidth: 0, spacing: 0, curve: 0, fade: 0 };
 let galleryPosition = 1;
 let galleryTarget = null;
-let mousePosition = null;
-let drag = null;
-let suppressDragClick = false;
-let stageFrame = 0;
 let settleFrame = 0;
 let revealFrame = 0;
 
 function arrangeGallery() {
-  stageFrame = 0;
   if (!arc.width) return;
   const half = stageCards.length / 2;
   stageCards.forEach((card, index) => {
@@ -357,22 +398,10 @@ function measureGallery() {
   arrangeGallery();
 }
 
-function stopSettling() {
+function centerGallery(target, focusCard = false) {
   cancelAnimationFrame(settleFrame);
   settleFrame = 0;
   galleryTarget = null;
-}
-
-function moveGallery(amount) {
-  const cardDistance = arc.width * (arc.spacing + arc.curve * .53);
-  if (!amount || !cardDistance) return;
-  stopSettling();
-  galleryPosition = modulo(galleryPosition - amount / cardDistance, stageCards.length);
-  if (!stageFrame) stageFrame = requestAnimationFrame(arrangeGallery);
-}
-
-function centerGallery(target, focusCard = false) {
-  stopSettling();
   const index = modulo(target, stageCards.length);
   const complete = () => {
     galleryPosition = index;
@@ -426,64 +455,6 @@ window.addEventListener("resize", () => {
 });
 if (reduceMotion.addEventListener) reduceMotion.addEventListener("change", requestReveal);
 else reduceMotion.addListener(requestReveal);
-
-stage.addEventListener("pointerenter", (event) => {
-  if (event.pointerType === "mouse") mousePosition = event.clientX;
-});
-stage.addEventListener("pointerleave", () => { mousePosition = null; });
-stage.addEventListener("pointerdown", (event) => {
-  suppressDragClick = false;
-  if (!event.isPrimary || event.pointerType === "mouse") return;
-  stopSettling();
-  drag = {
-    id: event.pointerId,
-    index: modulo(Math.round(galleryPosition), stageCards.length),
-    x: event.clientX,
-    y: event.clientY,
-    lastX: event.clientX,
-    active: false,
-  };
-});
-stage.addEventListener("pointermove", (event) => {
-  if (event.pointerType === "mouse") {
-    if (!reduceMotion.matches && mousePosition !== null) moveGallery(event.clientX - mousePosition);
-    mousePosition = event.clientX;
-    return;
-  }
-  if (!drag || event.pointerId !== drag.id) return;
-  const x = event.clientX - drag.x;
-  const y = event.clientY - drag.y;
-  if (!drag.active && Math.abs(x) > 12 && Math.abs(x) > 1.2 * Math.abs(y)) {
-    drag.active = true;
-    stage.setPointerCapture(event.pointerId);
-  }
-  if (!drag.active) return;
-  moveGallery(event.clientX - drag.lastX);
-  drag.lastX = event.clientX;
-});
-
-function stopGalleryDrag(event) {
-  if (!drag || event.pointerId !== drag.id) return;
-  if (drag.active) {
-    suppressDragClick = true;
-    const delta = drag.lastX - drag.x;
-    const nearest = Math.round(galleryPosition);
-    const sameCard = modulo(nearest, stageCards.length) === drag.index;
-    const advance = event.type === "pointerup" && sameCard && Math.abs(delta) >= 24;
-    centerGallery(advance ? nearest - Math.sign(delta) : nearest);
-  }
-  drag = null;
-}
-
-stage.addEventListener("pointerup", stopGalleryDrag);
-stage.addEventListener("pointercancel", stopGalleryDrag);
-stage.addEventListener("click", (event) => {
-  if (event.detail > 0 && suppressDragClick) {
-    suppressDragClick = false;
-    event.preventDefault();
-    event.stopPropagation();
-  }
-}, true);
 
 collateralGallery.querySelectorAll("[data-collateral-step]").forEach((button) => {
   button.addEventListener("click", () => {
