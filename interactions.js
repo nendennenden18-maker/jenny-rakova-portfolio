@@ -1,7 +1,6 @@
 "use strict";
 
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const pointerHover = window.matchMedia("(hover: hover) and (pointer: fine)");
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const modulo = (value, length) => ((value % length) + length) % length;
 
@@ -48,24 +47,34 @@ const previewContent = preview.querySelector(".preview-content");
 const previewImage = preview.querySelector(".preview-image");
 const previewLabel = document.getElementById("preview-label");
 const closeButton = preview.querySelector(".preview-close");
+const portfolio = document.querySelector(".portfolio");
+const nativeDialog = typeof preview.showModal === "function";
 let previewSource = null;
+let previewRatio = 1;
 let previewAnimation = null;
 let closingPreview = false;
 
-function previewWidth(kind, ratio, startingWidth) {
-  const limit = Math.min(
-    window.innerWidth * (kind === "collateral" ? 0.80 : 0.78),
-    window.innerHeight * 0.76 * ratio,
-    kind === "commerce" ? 475 : 590,
+if (!nativeDialog) {
+  preview.classList.add("preview-fallback");
+  preview.setAttribute("role", "dialog");
+  preview.setAttribute("aria-modal", "true");
+}
+
+function sizePreview() {
+  const kind = previewSource.dataset.preview;
+  const startingWidth = previewSource.getBoundingClientRect().width;
+  const multiplier = { commerce: 1.4, package: 2, collateral: 1.6 }[kind];
+  const width = Math.min(
+    preview.clientWidth * .82,
+    preview.clientHeight * .78 * previewRatio,
+    Math.max(startingWidth * multiplier, kind === "collateral" ? 420 : 220),
   );
-  if (kind === "collateral") return limit;
-  const multiplier = kind === "package" ? 2 : 1.40;
-  const minimum = kind === "package" ? 225 : 220;
-  return Math.min(limit, Math.max(startingWidth * multiplier, minimum));
+  previewContent.style.width = width + "px";
+  previewContent.style.height = width / previewRatio + "px";
 }
 
 function openPreview(button) {
-  if (preview.open || typeof preview.showModal !== "function") return;
+  if (previewSource) return;
   const image = button.querySelector("img");
   if (!image) return;
 
@@ -73,48 +82,59 @@ function openPreview(button) {
   const ratio = (image.naturalWidth || Number(image.width)) / (image.naturalHeight || Number(image.height));
   if (!Number.isFinite(ratio) || ratio <= 0 || from.width === 0) return;
 
-  const kind = button.dataset.preview;
-  const width = previewWidth(kind, ratio, from.width);
   previewSource = button;
+  previewRatio = ratio;
   closingPreview = false;
   previewLabel.textContent = button.getAttribute("aria-label");
   previewImage.src = image.currentSrc || image.src;
   previewImage.alt = button.getAttribute("aria-label");
-  previewContent.style.width = width + "px";
-  previewContent.style.height = width / ratio + "px";
-  preview.showModal();
   document.documentElement.classList.add("preview-open");
+  if (nativeDialog) {
+    preview.showModal();
+  } else {
+    preview.setAttribute("open", "");
+    portfolio.setAttribute("inert", "");
+    closeButton.focus({ preventScroll: true });
+    portfolio.setAttribute("aria-hidden", "true");
+  }
+  sizePreview();
   button.classList.add("is-previewed");
 
-  if (reduceMotion.matches || !previewContent.animate) return;
+  if (reduceMotion.matches || !previewImage.animate) return;
 
   const to = previewContent.getBoundingClientRect();
   const offsetX = from.left + from.width / 2 - to.left - to.width / 2;
   const offsetY = from.top + from.height / 2 - to.top - to.height / 2;
   const initialScale = Math.min(from.width / to.width, from.height / to.height);
   const angle = Number(button.dataset.straighten || 0);
-  previewContent.style.transformOrigin = "center";
-  previewAnimation = previewContent.animate([
+  previewAnimation = previewImage.animate([
     { transform: `translate(${offsetX}px, ${offsetY}px) scale(${initialScale})`, opacity: .9 },
     { transform: `translate(0, 0) scale(1) rotate(${angle}deg)`, opacity: 1 },
   ], { duration: 340, easing: "cubic-bezier(.22,.72,.24,1)", fill: "both" });
   closeButton.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
 }
 
+function hidePreview() {
+  if (nativeDialog) {
+    preview.close();
+  } else {
+    preview.removeAttribute("open");
+    portfolio.removeAttribute("inert");
+    portfolio.removeAttribute("aria-hidden");
+    finishPreview();
+  }
+}
+
 function closePreview() {
-  if (!preview.open || closingPreview) return;
+  if (!previewSource || closingPreview) return;
   closingPreview = true;
   if (!previewAnimation || reduceMotion.matches || previewAnimation.currentTime < 12) {
-    preview.close();
+    hidePreview();
     return;
   }
 
   previewAnimation.reverse();
-  previewAnimation.finished.then(() => {
-    if (preview.open) preview.close();
-  }, () => {
-    if (preview.open) preview.close();
-  });
+  previewAnimation.finished.then(hidePreview, hidePreview);
 }
 
 preview.addEventListener("cancel", (event) => {
@@ -125,7 +145,16 @@ closeButton.addEventListener("click", closePreview);
 preview.addEventListener("click", (event) => {
   if (event.target === preview) closePreview();
 });
-preview.addEventListener("close", () => {
+preview.addEventListener("keydown", (event) => {
+  if (nativeDialog) return;
+  if (event.key === "Escape") closePreview();
+  if (event.key === "Tab") {
+    event.preventDefault();
+    closeButton.focus();
+  }
+});
+
+function finishPreview() {
   document.documentElement.classList.remove("preview-open");
   if (previewAnimation) previewAnimation.cancel();
   previewAnimation = null;
@@ -135,6 +164,22 @@ preview.addEventListener("close", () => {
   }
   previewSource = null;
   closingPreview = false;
+}
+
+preview.addEventListener("close", finishPreview);
+
+function resizePreview() {
+  if (!previewSource || closingPreview) return;
+  if (previewAnimation) {
+    previewAnimation.cancel();
+    previewAnimation = null;
+  }
+  sizePreview();
+}
+
+window.addEventListener("resize", resizePreview);
+window.visualViewport?.addEventListener("resize", () => {
+  if (window.visualViewport.scale === 1) resizePreview();
 });
 
 document.querySelectorAll("[data-preview]").forEach((button) => {
@@ -147,9 +192,21 @@ function resetArtwork(card) {
   }
 }
 
+document.querySelectorAll(".commerce-card, .package-card, .retouch-card").forEach((card) => {
+  card.addEventListener("pointerenter", (event) => {
+    card.classList.toggle("is-pointer-hovered", event.pointerType === "mouse");
+  });
+  card.addEventListener("pointerdown", (event) => {
+    card.dataset.pointer = event.pointerType;
+    if (event.pointerType !== "mouse") card.classList.remove("is-pointer-hovered");
+  });
+  card.addEventListener("pointerleave", () => card.classList.remove("is-pointer-hovered"));
+  card.addEventListener("pointercancel", () => card.classList.remove("is-pointer-hovered"));
+});
+
 document.querySelectorAll(".commerce-card").forEach((card) => {
   card.addEventListener("pointermove", (event) => {
-    if (!pointerHover.matches || reduceMotion.matches || event.pointerType !== "mouse") return;
+    if (reduceMotion.matches || event.pointerType !== "mouse") return;
     const bounds = card.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width - .5;
     const y = (event.clientY - bounds.top) / bounds.height - .5;
@@ -164,7 +221,7 @@ const packages = document.querySelector(".package");
 const packageCards = [...packages.querySelectorAll(".package-card")];
 let packageRequest = 0;
 packages.addEventListener("pointermove", (event) => {
-  if (!pointerHover.matches || reduceMotion.matches || event.pointerType !== "mouse") return;
+  if (reduceMotion.matches || event.pointerType !== "mouse") return;
   cancelAnimationFrame(packageRequest);
   packageRequest = requestAnimationFrame(() => {
     packageCards.forEach((card) => {
@@ -192,6 +249,15 @@ let activeCatalog = 0;
 let catalogAnimations = [];
 let catalogTransition = 0;
 let catalogTouch = null;
+
+if (window.IntersectionObserver) {
+  const prefetchCatalogs = new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    slides.forEach((slide) => { slide.loading = "eager"; });
+    observer.disconnect();
+  }, { rootMargin: "240px" });
+  prefetchCatalogs.observe(catalog);
+}
 
 function showCatalog(step) {
   const outgoing = slides[activeCatalog];
@@ -229,55 +295,113 @@ catalog.addEventListener("keydown", (event) => {
   event.preventDefault();
   showCatalog(event.key === "ArrowLeft" ? -1 : 1);
 });
-catalogViewport.addEventListener("touchstart", (event) => {
-  if (event.touches.length === 1) catalogTouch = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-}, { passive: true });
-catalogViewport.addEventListener("touchend", (event) => {
-  if (!catalogTouch) return;
-  const touch = event.changedTouches[0];
-  const x = touch.clientX - catalogTouch.x;
-  const y = touch.clientY - catalogTouch.y;
+catalogViewport.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.pointerType === "mouse") return;
+  catalogTouch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+catalogViewport.addEventListener("pointerup", (event) => {
+  if (catalogTouch?.id !== event.pointerId) return;
+  const x = event.clientX - catalogTouch.x;
+  const y = event.clientY - catalogTouch.y;
   catalogTouch = null;
-  if (Math.abs(x) > 36 && Math.abs(x) > 1.15 * Math.abs(y)) showCatalog(x < 0 ? 1 : -1);
-}, { passive: true });
-catalogViewport.addEventListener("touchcancel", () => { catalogTouch = null; });
+  if (Math.abs(x) >= 32 && Math.abs(x) > 1.25 * Math.abs(y)) showCatalog(x < 0 ? 1 : -1);
+});
+catalogViewport.addEventListener("pointercancel", (event) => {
+  if (catalogTouch?.id === event.pointerId) catalogTouch = null;
+});
 
 const collateral = document.querySelector(".collateral");
-const stage = collateral.querySelector(".collateral-stage");
+const collateralGallery = collateral.querySelector(".collateral-gallery");
+const stage = collateralGallery.querySelector(".collateral-stage");
 const stageCards = [...stage.querySelectorAll(".collateral-card")];
+const collateralStatus = collateralGallery.querySelector("[data-collateral-status]");
+const arc = { width: 0, cardWidth: 0, spacing: 0, curve: 0, fade: 0 };
 let galleryPosition = 1;
+let galleryTarget = null;
 let mousePosition = null;
 let drag = null;
-let preventGalleryClickUntil = 0;
+let suppressDragClick = false;
 let stageFrame = 0;
+let settleFrame = 0;
 let revealFrame = 0;
 
 function arrangeGallery() {
   stageFrame = 0;
-  const width = stage.clientWidth;
-  if (!width) return;
+  if (!arc.width) return;
   const half = stageCards.length / 2;
   stageCards.forEach((card, index) => {
     const relative = modulo(index - galleryPosition + half, stageCards.length) - half;
     const distance = Math.abs(relative);
-    const x = width * (.194 * relative + .092 * Math.sin(relative * .98));
-    const opacity = clamp((3.15 - distance) / 1.04, 0, 1);
+    const x = arc.width * (arc.spacing * relative + arc.curve * Math.sin(relative * .98));
+    const scale = 1 - Math.min(.60, .163 * distance);
+    const opacity = clamp((arc.fade - distance) / 1.04, 0, 1);
+    const inFrame = Math.abs(x) < arc.width * .54 + arc.cardWidth * scale * .56;
     card.style.setProperty("--arc-x", x.toFixed(2) + "px");
     card.style.setProperty("--arc-yaw", clamp(-18 * relative, -54, 54) + "deg");
-    card.style.setProperty("--arc-scale", (1 - Math.min(.60, .163 * distance)).toFixed(4));
+    card.style.setProperty("--arc-scale", scale.toFixed(4));
     card.style.setProperty("--arc-opacity", opacity.toFixed(3));
     card.style.setProperty("--arc-layer", String(40 - Math.round(distance * 10)));
-    card.style.visibility = opacity < .02 ? "hidden" : "visible";
-    card.tabIndex = distance < 2.45 ? 0 : -1;
+    card.style.visibility = inFrame && opacity >= .02 ? "visible" : "hidden";
+    card.tabIndex = opacity > .4 && Math.abs(x) <= arc.width * .49 ? 0 : -1;
   });
   stage.dataset.arranged = "";
 }
 
+function measureGallery() {
+  const style = getComputedStyle(stage);
+  arc.width = stage.clientWidth;
+  arc.cardWidth = stageCards[0].offsetWidth;
+  arc.spacing = Number(style.getPropertyValue("--arc-spacing"));
+  arc.curve = Number(style.getPropertyValue("--arc-curve"));
+  arc.fade = Number(style.getPropertyValue("--arc-fade"));
+  arrangeGallery();
+}
+
+function stopSettling() {
+  cancelAnimationFrame(settleFrame);
+  settleFrame = 0;
+  galleryTarget = null;
+}
+
 function moveGallery(amount) {
-  const cardDistance = stage.clientWidth * .243;
-  if (!cardDistance) return;
+  const cardDistance = arc.width * (arc.spacing + arc.curve * .53);
+  if (!amount || !cardDistance) return;
+  stopSettling();
   galleryPosition = modulo(galleryPosition - amount / cardDistance, stageCards.length);
   if (!stageFrame) stageFrame = requestAnimationFrame(arrangeGallery);
+}
+
+function centerGallery(target, focusCard = false) {
+  stopSettling();
+  const index = modulo(target, stageCards.length);
+  const complete = () => {
+    galleryPosition = index;
+    galleryTarget = null;
+    settleFrame = 0;
+    arrangeGallery();
+    collateralStatus.textContent = `${index + 1} из ${stageCards.length} · ${stageCards[index].getAttribute("aria-label")}`;
+    if (focusCard) stageCards[index].focus({ preventScroll: true });
+  };
+
+  const origin = galleryPosition;
+  if (focusCard || reduceMotion.matches || Math.abs(target - origin) < .01) {
+    complete();
+    return;
+  }
+
+  galleryTarget = target;
+  const startTime = performance.now();
+  function settle(now) {
+    const fraction = clamp((now - startTime) / 240, 0, 1);
+    if (fraction === 1) {
+      complete();
+      return;
+    }
+    galleryPosition = origin + (target - origin) * (1 - (1 - fraction) ** 3);
+    arrangeGallery();
+    settleFrame = requestAnimationFrame(settle);
+  }
+  settleFrame = requestAnimationFrame(settle);
 }
 
 function revealTitle() {
@@ -288,23 +412,37 @@ function revealTitle() {
   collateral.style.setProperty("--collateral-hide", reduceMotion.matches ? 0 : (1 - progress).toFixed(3));
 }
 
-arrangeGallery();
-revealTitle();
-new ResizeObserver(arrangeGallery).observe(stage);
 const requestReveal = () => {
   if (!revealFrame) revealFrame = requestAnimationFrame(revealTitle);
 };
+
+measureGallery();
+revealTitle();
+if (window.ResizeObserver) new ResizeObserver(measureGallery).observe(stage);
 window.addEventListener("scroll", requestReveal, { passive: true });
-window.addEventListener("resize", requestReveal);
-reduceMotion.addEventListener("change", requestReveal);
+window.addEventListener("resize", () => {
+  measureGallery();
+  requestReveal();
+});
+if (reduceMotion.addEventListener) reduceMotion.addEventListener("change", requestReveal);
+else reduceMotion.addListener(requestReveal);
 
 stage.addEventListener("pointerenter", (event) => {
   if (event.pointerType === "mouse") mousePosition = event.clientX;
 });
 stage.addEventListener("pointerleave", () => { mousePosition = null; });
 stage.addEventListener("pointerdown", (event) => {
-  if (event.pointerType === "mouse") return;
-  drag = { id: event.pointerId, startsAtX: event.clientX, startsAtY: event.clientY, lastX: event.clientX, active: false };
+  suppressDragClick = false;
+  if (!event.isPrimary || event.pointerType === "mouse") return;
+  stopSettling();
+  drag = {
+    id: event.pointerId,
+    index: modulo(Math.round(galleryPosition), stageCards.length),
+    x: event.clientX,
+    y: event.clientY,
+    lastX: event.clientX,
+    active: false,
+  };
 });
 stage.addEventListener("pointermove", (event) => {
   if (event.pointerType === "mouse") {
@@ -313,43 +451,59 @@ stage.addEventListener("pointermove", (event) => {
     return;
   }
   if (!drag || event.pointerId !== drag.id) return;
-  const x = event.clientX - drag.startsAtX;
-  const y = event.clientY - drag.startsAtY;
-  if (!drag.active && Math.abs(x) > 10 && Math.abs(x) > Math.abs(y)) {
+  const x = event.clientX - drag.x;
+  const y = event.clientY - drag.y;
+  if (!drag.active && Math.abs(x) > 12 && Math.abs(x) > 1.2 * Math.abs(y)) {
     drag.active = true;
     stage.setPointerCapture(event.pointerId);
   }
-  if (drag.active) {
-    moveGallery(event.clientX - drag.lastX);
-    drag.lastX = event.clientX;
-  }
+  if (!drag.active) return;
+  moveGallery(event.clientX - drag.lastX);
+  drag.lastX = event.clientX;
 });
+
 function stopGalleryDrag(event) {
   if (!drag || event.pointerId !== drag.id) return;
-  if (drag.active) preventGalleryClickUntil = performance.now() + 320;
+  if (drag.active) {
+    suppressDragClick = true;
+    const delta = drag.lastX - drag.x;
+    const nearest = Math.round(galleryPosition);
+    const sameCard = modulo(nearest, stageCards.length) === drag.index;
+    const advance = event.type === "pointerup" && sameCard && Math.abs(delta) >= 24;
+    centerGallery(advance ? nearest - Math.sign(delta) : nearest);
+  }
   drag = null;
 }
+
 stage.addEventListener("pointerup", stopGalleryDrag);
 stage.addEventListener("pointercancel", stopGalleryDrag);
 stage.addEventListener("click", (event) => {
-  if (event.detail > 0 && performance.now() < preventGalleryClickUntil) {
+  if (event.detail > 0 && suppressDragClick) {
+    suppressDragClick = false;
     event.preventDefault();
     event.stopPropagation();
   }
 }, true);
-stage.addEventListener("keydown", (event) => {
+
+collateralGallery.querySelectorAll("[data-collateral-step]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const current = galleryTarget ?? Math.round(galleryPosition);
+    centerGallery(current + Number(button.dataset.collateralStep));
+  });
+});
+
+collateralGallery.addEventListener("keydown", (event) => {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
   const focused = stageCards.indexOf(document.activeElement);
-  const current = focused < 0 ? Math.round(galleryPosition) : focused;
-  galleryPosition = modulo(current + (event.key === "ArrowRight" ? 1 : -1), stageCards.length);
-  arrangeGallery();
-  stageCards[galleryPosition].focus({ preventScroll: true });
+  const current = focused < 0 ? galleryTarget ?? Math.round(galleryPosition) : focused;
+  centerGallery(current + (event.key === "ArrowRight" ? 1 : -1), focused >= 0);
 });
 
 document.querySelectorAll(".retouch-card").forEach((tile) => {
   tile.addEventListener("click", (event) => {
-    if (event.detail > 0 && pointerHover.matches && !["touch", "pen"].includes(event.pointerType)) return;
+    const pointer = tile.dataset.pointer || event.pointerType;
+    if (event.detail > 0 && pointer === "mouse") return;
     tile.setAttribute("aria-pressed", String(tile.getAttribute("aria-pressed") !== "true"));
   });
 });
