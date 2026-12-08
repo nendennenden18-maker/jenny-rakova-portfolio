@@ -433,6 +433,35 @@ button { color: inherit; font: inherit; }
 
 .preview-open { overflow: hidden; }
 
+@media (min-width: 1024px) {
+  .hero-artboard {
+    --hero-edge: clamp(14px, 3.5vw, 72px);
+    width: 100%;
+  }
+
+  .hero-title {
+    left: 50%;
+    top: calc(31 * var(--u));
+    width: min(65%, calc(750 * var(--u)));
+    height: auto;
+    transform: translateX(-50%);
+  }
+
+  .hero-title > img { height: auto; }
+  .hero-portrait { left: calc(50% - 207 * var(--u)); }
+  .hero-cursor { left: calc(50% + 65 * var(--u)); }
+  .hero-tools { left: calc(50% - 140.5 * var(--u)); }
+  .hero-graphic { left: var(--hero-edge); }
+  .hero-designer { left: calc(var(--hero-edge) + 79.78 * var(--u)); }
+  .hero-intro { left: auto; right: calc(var(--hero-edge) + 192.29 * var(--u)); }
+  .hero-name { left: auto; right: calc(var(--hero-edge) + 112.84 * var(--u)); }
+  .hero-signature { left: auto; right: var(--hero-edge); }
+
+  .commerce { overflow-x: clip; }
+  .commerce-card:first-child { left: 0; }
+  .commerce-card:last-child { left: auto; right: 0; }
+}
+
 @media (max-width: 1023px) {
   .section {
     --section-gap: clamp(26px, 5vw, 54px);
